@@ -905,6 +905,7 @@ export class PtyShell implements PtyShellUserMethod {
         }
         this.clear_line();
         this.next_not_enter = false; // 下一次的换行输出 上一次没有换行
+        this.exec_end_call(lastExitCode); // 所有命令执行完毕都触发 on_child_kill
         this.close_child(lastExitCode);
     }
 
