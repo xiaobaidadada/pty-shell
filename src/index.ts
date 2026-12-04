@@ -16,7 +16,7 @@ import {CharUtil} from "./char.util";
 import * as child_process from "node:child_process";
 import {child_func_constructor, child_func_type} from "./type";
 
-const fs = require("fs");
+const fsp = require("fs/promises");
 const path = require("path");
 // const child_process = require("child_process");
 // import {SystemUtil} from "../sys/sys.utl";
@@ -87,8 +87,8 @@ interface PtyShellUserMethod {
     on_prompt_call: (cwd: string) => prompt_call_result,
     on_child_kill?:(code:number,pid:number) => void,
     check_exe_cmd?: (cmd_exe: string, params: string[]) => Promise<exec_type>,
-    cmd_params_auto_completion: (param_word: string) => string, // process param word auto-completion
-    cmd_exe_auto_completion?: (cmd_exe_word: string) => string, // process cmd word auto-completion
+    cmd_params_auto_completion: (param_word: string) => Promise<string> | string, // process param word auto-completion
+    cmd_exe_auto_completion?: (cmd_exe_word: string) => Promise<string> | string, // process cmd word auto-completion
 }
 
 interface Param extends Partial<PtyShellUserMethod> {
@@ -120,26 +120,29 @@ export class PtyShell implements PtyShellUserMethod {
             this.send_and_enter(`${this.cwd}`);
         })
         this.add_cmd_handle("cd",async (params,send)=> {
-            const p= path.isAbsolute(params[0]) ? params[0] : path.join(this.cwd, params[0]);
-            if (!fs.existsSync(p)) {
-                this.send_and_enter(`not directory ${p}`);
-                return
-            }
-            this.cwd = p;
+            // if (!fs.existsSync(p)) {
+            //     this.send_and_enter(`not directory ${p}`);
+            //     return
+            // }
+            this.cwd = path.isAbsolute(params[0]) ? params[0] : path.join(this.cwd, params[0]);
             this.send_and_enter(``);
             this.word_detection = undefined; // 清空检测器
         })
         this.add_cmd_handle("ls",async (params,send)=> {
-            const items = fs.readdirSync(params?.[0]??this.cwd);// 读取目录内容
+            // 相对路径要按终端当前目录解析，否则会落到进程自身的 cwd 上
+            const arg = params?.[0];
+            const dir = arg ? (path.isAbsolute(arg) ? arg : path.join(this.cwd, arg)) : this.cwd;
+            const items = await fsp.readdir(dir);// 读取目录内容
             const v = this.cols_handle(" " + items.join("  "));
             this.send_and_enter(v);
         })
     }
 
     // cmd 命令 参数预测 只要是参数都可能是本目录下的文件名所以可以检测一下
-    public cmd_params_auto_completion(param_str): string | undefined {
-        const items = fs.readdirSync(this.cwd);// 读取目录内容
+    public async cmd_params_auto_completion(param_str): Promise<string | undefined> {
+        // 目录列表只在首次或切换目录后重建，避免每次按 tab 都去读磁盘
         if (!this.word_detection) {
+            const items = await fsp.readdir(this.cwd);// 读取目录内容
             this.word_detection = new word_detection_js();
             for (const item of items) {
                 this.word_detection.add(item);
@@ -155,7 +158,7 @@ export class PtyShell implements PtyShellUserMethod {
     }
 
     // cmd 命令 参数预测
-    public cmd_exe_auto_completion:(str:string)=>string ;
+    public cmd_exe_auto_completion:(str:string)=>Promise<string>|string ;
 
     public on_prompt_call = (cwd) => {
         const str = `${cwd}:# `;
@@ -309,7 +312,7 @@ export class PtyShell implements PtyShellUserMethod {
         }
         if (ctrl_set.has(data)) {
             // 不改变 编辑器的 指针
-            this.ctrl_exec(data);
+            await this.ctrl_exec(data);
             return;
         } else if (data.startsWith('\x1b')) {
             // 是控制字符但是没有 对应的处理删除
@@ -317,7 +320,7 @@ export class PtyShell implements PtyShellUserMethod {
         }
         if (this.select_line) {
             // 如果有选中就应该先删除
-            this.ctrl_exec('\x1b[3~'); // 删除
+            await this.ctrl_exec('\x1b[3~'); // 删除
         }
         // 插入数据
         let enter_index = this.get_enter_index(data); // 从换行符开始截取一部分插入
@@ -504,7 +507,7 @@ export class PtyShell implements PtyShellUserMethod {
         return CharUtil.get_full_char_num(this.line.substring(0, this.line_index + 1));
     }
 
-    private ctrl_exec(str: string) {
+    private async ctrl_exec(str: string) {
         let cancel_selected = true; // 取消选中
         switch (str) {
             case '\x09': {
@@ -519,9 +522,9 @@ export class PtyShell implements PtyShellUserMethod {
                 if (word) {
                     let word_d;
                     if (is_exe && this.cmd_exe_auto_completion !== undefined) {
-                        word_d = this.cmd_exe_auto_completion(word);
+                        word_d = await this.cmd_exe_auto_completion(word);
                     } else {
-                        word_d = this.cmd_params_auto_completion(word); // 不可用或者没有实现会空
+                        word_d = await this.cmd_params_auto_completion(word); // 不可用或者没有实现会空
                     }
                     if (word_d !== undefined && word_d !== word) {
                         this.line = this.line.substring(0, this.line_index - word.length + 1) + word_d + this.line.substring(this.line_index + 1)
@@ -586,7 +589,7 @@ export class PtyShell implements PtyShellUserMethod {
             case '\x7F': {
                 // 删除左侧 一个字符 backspace
                 if (this.select_line) {
-                    this.ctrl_exec('\x1b[3~'); // 删除
+                    await this.ctrl_exec('\x1b[3~'); // 删除
                     break;
                 }
                 if (this.line_index === -1) {
