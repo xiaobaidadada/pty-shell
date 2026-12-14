@@ -1051,6 +1051,8 @@ export class PtyShell implements PtyShellUserMethod {
                 }
             });
             this.node_pty_child.onExit(({exitCode, signal}) => {
+                // 主动退出
+                this.node_pty_child = undefined
                 // this.close_child(exitCode);
                 // this.send_and_enter("");
                 this.send_and_enter(`pty exited with code ${exitCode ?? -1}`,true);
@@ -1087,6 +1089,8 @@ export class PtyShell implements PtyShellUserMethod {
                 }
             });
             this.child.on('exit', (code) => {
+                // 主动退出
+                this.child = undefined
                 // this.close_child(code);
                 // if (code !== 1) {
                     this.send_and_enter(`process exited with code ${code ?? -1}`,true);
@@ -1098,6 +1102,8 @@ export class PtyShell implements PtyShellUserMethod {
                 resolve(code ?? -1);
             });
             this.child.on('error', (error) => {
+                // 主动退出
+                this.child = undefined
                 // this.next_not_enter = false; // 下一次的换行输出 上一次没有换行
                 // this.close_child(-1);
                 this.send_and_enter(error.message);
